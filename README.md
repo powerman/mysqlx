@@ -22,8 +22,8 @@ create `mise.local.toml` with any free port:
 
 ```toml
 [env]
-mysqlx_mysql_addr_port = '13306'
-MYSQLX_TEST_MYSQL_URL = 'mysql://{{env.mysqlx_mysql_auth_login}}:{{env.mysqlx_mysql_auth_pass}}@127.0.0.1:{{env.mysqlx_mysql_addr_port}}/{{env.mysqlx_mysql_db_name}}'
+_mysqlx_mysql_addr_port = '13306'
+MYSQLX_TEST_MYSQL_URL = 'mysql://{{env._mysqlx_mysql_auth_login}}:{{env._mysqlx_mysql_auth_pass}}@127.0.0.1:{{env._mysqlx_mysql_addr_port}}/{{env._mysqlx_mysql_db_name}}'
 ```
 
 and start MySQL:

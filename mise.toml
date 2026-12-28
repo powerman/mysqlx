@@ -41,9 +41,9 @@ gh = 'latest'
 
 [env]
 PNPM_CONFIG_VIRTUAL_STORE_TYPE = 'project' # Fix https://github.com/jdx/mise/discussions/15328.
-mysqlx_mysql_auth_login = { default = 'test' }
-mysqlx_mysql_auth_pass = { default = 'test' }
-mysqlx_mysql_db_name = { default = 'gotest' }
+_mysqlx_mysql_auth_login = { default = 'test' }
+_mysqlx_mysql_auth_pass = { default = 'test' }
+_mysqlx_mysql_db_name = { default = 'gotest' }
 
 
 [vars]

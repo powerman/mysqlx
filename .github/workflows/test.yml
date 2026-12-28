@@ -16,9 +16,9 @@ permissions:
   contents: write # To update gh-badges branch.
 
 env:
-  mysqlx_mysql_auth_login: root
-  mysqlx_mysql_auth_pass: test
-  mysqlx_mysql_db_name: gotest
+  _mysqlx_mysql_auth_login: root
+  _mysqlx_mysql_auth_pass: test
+  _mysqlx_mysql_db_name: gotest
 
 jobs:
   main:
@@ -29,8 +29,8 @@ jobs:
       mysql:
         image: mysql:8
         env:
-          MYSQL_ROOT_PASSWORD: ${{ env.mysqlx_mysql_auth_pass }}
-          MYSQL_DATABASE: ${{ env.mysqlx_mysql_db_name }}
+          MYSQL_ROOT_PASSWORD: ${{ env._mysqlx_mysql_auth_pass }}
+          MYSQL_DATABASE: ${{ env._mysqlx_mysql_db_name }}
         ports:
           - 3306:3306
 
@@ -42,7 +42,7 @@ jobs:
 
       - uses: powerman/.github/.github/actions/cache-go-and-tools@main
 
-      - run: echo "MYSQLX_TEST_MYSQL_URL=mysql://$mysqlx_mysql_auth_login:$mysqlx_mysql_auth_pass@127.0.0.1:3306/$mysqlx_mysql_db_name" >> "$GITHUB_ENV"
+      - run: echo "MYSQLX_TEST_MYSQL_URL=mysql://$_mysqlx_mysql_auth_login:$_mysqlx_mysql_auth_pass@127.0.0.1:3306/$_mysqlx_mysql_db_name" >> "$GITHUB_ENV"
 
       - run: mise run ci
 
