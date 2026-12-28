@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	urlpkg "net/url"
 	"regexp"
 	"runtime"
 	"strings"
@@ -13,7 +14,37 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
+var errURLScheme = errors.New("URL scheme must be mysql")
+
 var reIdentUnsafe = regexp.MustCompile(`[^0-9a-zA-Z$_]`)
+
+// ParseURL parses a URL like mysql://user:pass@host:port/dbname?param=value.
+//
+// It supports the same params as [mysql.ParseDSN].
+// User, password and database name must be percent-encoded, as usual in a URL.
+//
+// Returned error does not include the URL, because it may contain a password.
+func ParseURL(rawURL string) (*mysql.Config, error) {
+	url, err := urlpkg.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse URL: %w", errors.Unwrap(err)) // Drop the URL.
+	}
+	if url.Scheme != "mysql" {
+		return nil, fmt.Errorf("%w: %q", errURLScheme, url.Scheme)
+	}
+
+	// ParseDSN looks for the last slash to find params.
+	params := strings.ReplaceAll(url.RawQuery, "/", "%2F")
+	cfg, err := mysql.ParseDSN("tcp(" + url.Host + ")/?" + params)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse URL: %w", err)
+	}
+	// ParseDSN does not percent-decode user and password.
+	cfg.User = url.User.Username()
+	cfg.Passwd, _ = url.User.Password()
+	cfg.DBName = strings.TrimPrefix(url.Path, "/")
+	return cfg, nil
+}
 
 // EnsureTempDB will drop/create new temporary db with suffix in db name
 // and return config with temporary db name together with cleanup func

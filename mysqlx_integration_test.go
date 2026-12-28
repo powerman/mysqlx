@@ -2,9 +2,7 @@ package mysqlx_test
 
 import (
 	"database/sql"
-	"errors"
 	"log"
-	urlpkg "net/url"
 	"os"
 	"testing"
 	"time"
@@ -52,22 +50,14 @@ func TestEnsureTempDB_suffix(tt *testing.T) {
 func integrationConfig(t *check.TB) (cfg *mysql.Config, hint string) {
 	t.Helper()
 
-	env := os.Getenv("MYSQLX_TEST_MYSQL_URL")
-	if env == "" {
+	url := os.Getenv("MYSQLX_TEST_MYSQL_URL")
+	if url == "" {
 		t.Skip("set MYSQLX_TEST_MYSQL_URL to run this test, e.g. mysql://test:test@127.0.0.1:13306/gotest")
 	}
-	url, err := urlpkg.Parse(env)
-	if err != nil {
-		// The error itself contains the URL with a password.
-		t.Fatalf("failed to parse MYSQLX_TEST_MYSQL_URL: %v", errors.Unwrap(err))
-	}
-
-	cfg, err = mysql.ParseDSN("tcp(" + url.Host + ")" + url.RequestURI())
-	t.Nil(err, "failed to parse MYSQLX_TEST_MYSQL_URL")
-	cfg.User = url.User.Username()
-	cfg.Passwd, _ = url.User.Password()
+	cfg, err := mysqlx.ParseURL(url)
+	t.Nil(err, "bad MYSQLX_TEST_MYSQL_URL")
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 3 * time.Second
 	}
-	return cfg, "is MySQL running and ready at MYSQLX_TEST_MYSQL_URL=" + url.Redacted() + " ?"
+	return cfg, "is MySQL from MYSQLX_TEST_MYSQL_URL running and ready at " + cfg.Addr + " ?"
 }
