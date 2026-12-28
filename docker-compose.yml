@@ -1,0 +1,26 @@
+configs:
+  mysql-grant:
+    # MYSQL_USER has access only to MYSQL_DATABASE, but tests create own databases.
+    content: |
+      GRANT ALL ON `${mysqlx_mysql_db_name:?}%`.* TO '${mysqlx_mysql_auth_login:?}'@'%';
+
+services:
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: "${mysqlx_mysql_auth_pass:?}"
+      MYSQL_USER: "${mysqlx_mysql_auth_login:?}"
+      MYSQL_PASSWORD: "${mysqlx_mysql_auth_pass:?}"
+      MYSQL_DATABASE: "${mysqlx_mysql_db_name:?}"
+    ports:
+      - "127.0.0.1:${mysqlx_mysql_addr_port:?}:3306"
+    configs:
+      - source: mysql-grant
+        target: /docker-entrypoint-initdb.d/grant.sql
+    healthcheck:
+      # Temporary server used to initialize a new database is available only by the socket,
+      # which is used for localhost.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      start_period: 60s
+      start_interval: 1s
+      interval: 60s

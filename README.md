@@ -10,3 +10,24 @@
 ![Linux | amd64 arm64 armv7 ppc64le s390x riscv64](https://img.shields.io/badge/Linux-amd64%20arm64%20armv7%20ppc64le%20s390x%20riscv64-royalblue)
 ![macOS | amd64 arm64](https://img.shields.io/badge/macOS-amd64%20arm64-royalblue)
 ![Windows | amd64 arm64](https://img.shields.io/badge/Windows-amd64%20arm64-royalblue)
+
+## Test
+
+Integration tests are skipped unless `MYSQLX_TEST_MYSQL_URL` is set to the URL of a MySQL server
+whose user is allowed to create and drop databases
+with names starting with the database name from this URL.
+
+To run them with MySQL from `docker-compose.yml`,
+create `mise.local.toml` with any free port:
+
+```toml
+[env]
+mysqlx_mysql_addr_port = '13306'
+MYSQLX_TEST_MYSQL_URL = 'mysql://{{env.mysqlx_mysql_auth_login}}:{{env.mysqlx_mysql_auth_pass}}@127.0.0.1:{{env.mysqlx_mysql_addr_port}}/{{env.mysqlx_mysql_db_name}}'
+```
+
+and start MySQL:
+
+```bash
+mise x -- docker compose up -d
+```
