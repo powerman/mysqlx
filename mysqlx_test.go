@@ -1,9 +1,13 @@
 package mysqlx_test
 
 import (
+	"context"
+	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/powerman/check"
 
 	"github.com/powerman/mysqlx"
@@ -101,6 +105,51 @@ func TestParseURL_errorNumericPassword(tt *testing.T) {
 	_, err := mysqlx.ParseURL("mysql://u:123456/pass@h/db")
 	t.Match(err, "port must be")
 	t.NotMatch(err, "123456")
+}
+
+func TestEnsureTempDB_timeout(tt *testing.T) {
+	tt.Parallel()
+
+	// The server accepts a connection, but never replies.
+	// It must be in memory, because time in synctest does not advance while waiting for a real network.
+	const network = "mysqlx-test-silent"
+	mysql.RegisterDialContext(network, func(context.Context, string) (net.Conn, error) {
+		conn, _ := net.Pipe()
+		return conn, nil
+	})
+
+	tests := []struct {
+		cfgTimeout time.Duration
+		ctxTimeout time.Duration
+		want       time.Duration
+	}{
+		{0, 0, 3 * time.Second},
+		{10 * time.Second, 0, 10 * time.Second},
+		{0, 10 * time.Second, 10 * time.Second},
+		{10 * time.Second, 5 * time.Second, 5 * time.Second},
+		{5 * time.Second, 10 * time.Second, 5 * time.Second},
+	}
+	for _, tc := range tests {
+		synctest.Test(tt, func(tt *testing.T) {
+			t := check.Must(tt)
+
+			ctx := t.Context()
+			if tc.ctxTimeout != 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.ctxTimeout)
+				defer cancel()
+			}
+			cfg := mysql.NewConfig()
+			cfg.Net = network
+			cfg.Addr = "silent"
+			cfg.Timeout = tc.cfgTimeout
+
+			start := time.Now()
+			_, _, err := mysqlx.EnsureTempDB(ctx, t.Name(), cfg)
+			t.Match(err, "failed to connect to silent: .*deadline exceeded")
+			t.Equal(time.Since(start), tc.want)
+		})
+	}
 }
 
 func TestQuoteIdent(tt *testing.T) {

@@ -3,16 +3,25 @@ package mysqlx
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	urlpkg "net/url"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/powerman/reflectx"
+)
+
+const (
+	defaultConnectTimeout = 3 * time.Second
+	maxBMP                = 0xFFFF // The last rune of the Basic Multilingual Plane.
 )
 
 var (
@@ -24,7 +33,6 @@ var (
 )
 
 var (
-	reIdentUnsafe = regexp.MustCompile(`[^0-9a-zA-Z$_]`)
 	// An @ after the host is either part of the path or a param,
 	// or the end of a password which contains an unencoded slash or question mark,
 	// so it is unclear which part of the URL is wrong.
@@ -115,71 +123,84 @@ func validatePort(port string) error {
 	return nil
 }
 
-// EnsureTempDB will drop/create new temporary db with suffix in db name
-// and return config with temporary db name together with cleanup func
-// which will close and drop temporary db.
+// EnsureTempDB will drop/create new temporary db (e.g. for a test)
+// and return copy of cfg with DBName of this db together with cleanup func which will drop it.
 //
-// Suffix will be sanitized to contain only allowed symbols and joined with
-// cfg.DBName using "_" as separator.
+// DBName of temporary db consists of cfg.DBName, a hash,
+// import path of the caller's package and suffix.
+// If it is too long for MySQL then it will be shortened,
+// but the hash keeps different names different.
+// Recommended value for suffix is your function/test name.
 //
-// Default value for suffix is caller's package import path.
-func EnsureTempDB(log mysql.Logger, suffix string, cfg *mysql.Config) (tempDBCfg *mysql.Config, cleanup func(), err error) {
-	if suffix == "" {
-		pc, _, _, _ := runtime.Caller(1)
-		suffix = runtime.FuncForPC(pc).Name()
-		suffix = suffix[:strings.LastIndex(suffix, ".")]
-	}
-
+// Time to connect is limited by cfg.Timeout and deadline of ctx,
+// or by 3 seconds if neither of them is set.
+//
+// Cleanup func ignores cancellation of ctx.
+func EnsureTempDB(ctx context.Context, suffix string, cfg *mysql.Config) (tempDBCfg *mysql.Config, cleanup func() error, err error) {
 	cfg = cfg.Clone()
 	prefix := cfg.DBName
 	cfg.DBName = ""
-	db, err := sql.Open("mysql", cfg.FormatDSN())
+	db, err := openDB(ctx, cfg)
 	if err != nil {
 		return nil, nil, err
-	}
-	closeDB := func() {
-		err := db.Close()
-		if err != nil {
-			log.Print("failed to close db: ", err)
-		}
 	}
 	defer func() {
 		if err != nil {
-			closeDB()
+			err = errors.Join(err, db.Close())
 		}
 	}()
 
-	err = db.PingContext(context.Background())
-	if err != nil {
-		return nil, nil, err
-	}
-
-	cfg.DBName = dbName(prefix, reIdentUnsafe.ReplaceAllString(suffix, "_"))
+	cfg.DBName = tempDBName(prefix, reflectx.CallerPkgPath(1)+"."+suffix)
 	sqlDropDB := fmt.Sprintf("DROP DATABASE %s", quoteIdent(cfg.DBName))
 	sqlCreateDB := fmt.Sprintf("CREATE DATABASE %s", quoteIdent(cfg.DBName))
 	if cfg.Collation != "" {
 		sqlCreateDB = fmt.Sprintf("%s COLLATE %s", sqlCreateDB, cfg.Collation)
 	}
-	_, err = db.ExecContext(context.Background(), sqlDropDB)
+	_, err = db.ExecContext(ctx, sqlDropDB)
 	if err != nil {
 		err2 := new(mysql.MySQLError)
 		if !errors.As(err, &err2) || err2.Number != 1008 {
 			return nil, nil, fmt.Errorf("failed to drop temporary db: %w", err)
 		}
 	}
-	_, err = db.ExecContext(context.Background(), sqlCreateDB)
+	_, err = db.ExecContext(ctx, sqlCreateDB)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create temporary db: %w", err)
 	}
 
-	cleanup = func() {
-		_, errCleanup := db.ExecContext(context.Background(), sqlDropDB)
-		if errCleanup != nil {
-			log.Print("failed to drop temporary db: ", errCleanup)
+	cleanup = func() error {
+		_, err := db.ExecContext(context.WithoutCancel(ctx), sqlDropDB)
+		if err != nil {
+			err = fmt.Errorf("failed to drop temporary db: %w", err)
 		}
-		closeDB()
+		return errors.Join(err, db.Close())
 	}
 	return cfg, cleanup, nil
+}
+
+// openDB returns opened and available db.
+func openDB(ctx context.Context, cfg *mysql.Config) (*sql.DB, error) {
+	// Driver uses cfg.Timeout only to dial, but not while waiting for a reply of the server.
+	timeout := cfg.Timeout
+	_, ok := ctx.Deadline()
+	if timeout == 0 && !ok {
+		timeout = defaultConnectTimeout
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	db, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		return nil, err
+	}
+	err = db.PingContext(ctx)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("failed to connect to %s: %w", cfg.Addr, err), db.Close())
+	}
+	return db, nil
 }
 
 // quoteIdent returns s as a backtick-quoted MySQL identifier.
@@ -189,12 +210,25 @@ func quoteIdent(s string) string {
 	return "`" + strings.ReplaceAll(s, "`", "``") + "`"
 }
 
-func dbName(prefix, suffix string) string {
-	const maxDBNameLen = 63 // https://dev.mysql.com/doc/refman/5.7/en/identifier-length.html
-	if len(prefix) > maxDBNameLen/2 {
-		prefix = prefix[:maxDBNameLen/2]
-	}
-	pos := max(len(prefix)+1+len(suffix)-maxDBNameLen, 0)
-	suffix = suffix[pos:]
-	return fmt.Sprintf("%s_%s", prefix, suffix)
+// tempDBName returns dbName, a hash of the whole name and suffix joined by "_".
+// The hash keeps names different even if the rest of them becomes the same:
+// the beginning of suffix is cut if the result is too long,
+// and symbols not supported by MySQL are dropped.
+func tempDBName(dbName, suffix string) string {
+	// The limit is in characters, but it is simpler to count bytes, and the hash makes it safe.
+	const maxLen = 64 // https://dev.mysql.com/doc/refman/8.4/en/identifier-length.html
+	const hashLen = 12
+	sum := sha256.Sum256([]byte(dbName + "_" + suffix))
+	hash := hex.EncodeToString(sum[:])[:hashLen]
+	dbName = dbName[:min(len(dbName), maxLen-len("__")-hashLen)]
+	tailLen := min(len(suffix), maxLen-len("__")-hashLen-len(dbName))
+	name := dbName + "_" + hash + "_" + suffix[len(suffix)-tailLen:]
+	return strings.Map(func(r rune) rune {
+		// A rune may be cut in the middle.
+		// MySQL silently replaces runes outside of the BMP by "?".
+		if r == utf8.RuneError || r > maxBMP {
+			return -1
+		}
+		return r
+	}, name)
 }
