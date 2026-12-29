@@ -22,6 +22,7 @@ func TestParseURL(tt *testing.T) {
 	}{
 		{"mysql://", "127.0.0.1:3306", "", "", ""},
 		{"mysql://host", "host:3306", "", "", ""},
+		{"mysql://host:/db", "host:3306", "", "", "db"},
 		{"mysql://u@[::1]:13306/db", "[::1]:13306", "u", "", "db"},
 		{"mysql://u%40x:p%2F%3A%25@h:1/a%2Fb", "h:1", "u@x", "p/:%", "a/b"},
 	}
@@ -52,19 +53,54 @@ func TestParseURL_error(tt *testing.T) {
 	tt.Parallel()
 	t := check.Must(tt)
 
+	const (
+		wantPrefix   = "must begin with mysql://"
+		wantFragment = "# must be percent-encoded"
+		wantUnclear  = "invalid host, port or params, or special characters in user, password, dbname or params"
+		wantEncoding = "user, password and params must be percent-encoded"
+		wantPort     = "port must be a number from 1 to 65535"
+	)
 	tests := []struct {
 		url  string
 		want string
 	}{
-		{"mysql://u:s3cret@h:port/db", "invalid port"},
-		{"postgres://u:s3cret@h/db", `must be mysql: "postgres"`},
-		{"mysql://u:s3cret@h/db?timeout=soon", "invalid duration"},
+		{"mysql://u:s3cret@h:port/db", `invalid port ":port" after host`},
+		{"mysql://u:s3cret@h%zz/db", `invalid URL escape "%zz"`},
+		{"mysql://u:s3cret/@h:port/db", wantUnclear},
+		{"mysql://u:s3cret/@h/db", wantUnclear},
+		{"mysql://u:s3cret?@h/db", wantUnclear},
+		{"mysql://u:s3cret#@h/db", wantFragment},
+		{"mysql://u:1#s3cret@h/db", wantFragment},
+		{"mysql://u:p@h:s3cret/@h/db", wantUnclear},
+		{"mysql://u:1?timeout=s3cret@h/db", wantUnclear},
+		{"mysql://u:s3cret\n@h/db", wantEncoding},
+		{"mysql://u:%s3cret@h/db", wantEncoding},
+		{"mysql://h/a@%zz", wantUnclear},
+		{"mysql://u:s3cret@h/db?timeout=soon", `invalid duration "soon"`},
+		{"mysql://u:s3cret@h/db?a=%s3cret", wantEncoding},
+		{"mysql://u:s3cret@h/db?a=s3cret\n", wantEncoding},
+		{"mysql://u:s3cret@h:0/db", wantPort},
+		{"mysql://u:s3cret@h:65536/db", wantPort},
+		{"postgres://u:s3cret@h/db", wantPrefix},
+		{"//u:s3cret@h/db", wantPrefix},
+		{"mysql:u:s3cret@h/db", wantPrefix},
+		{"mysql:/u:%s3cret@h/db", wantPrefix},
+		{"", wantPrefix},
 	}
 	for _, tc := range tests {
 		_, err := mysqlx.ParseURL(tc.url)
 		t.Match(err, tc.want, tc.url)
-		t.NotMatch(err, "s3cret", tc.url)
+		t.NotMatch(err, "s3", tc.url)
 	}
+}
+
+func TestParseURL_errorNumericPassword(tt *testing.T) {
+	tt.Parallel()
+	t := check.Must(tt)
+
+	_, err := mysqlx.ParseURL("mysql://u:123456/pass@h/db")
+	t.Match(err, "port must be")
+	t.NotMatch(err, "123456")
 }
 
 func TestQuoteIdent(tt *testing.T) {

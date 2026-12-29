@@ -9,34 +9,63 @@ import (
 	urlpkg "net/url"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
 )
 
-var errURLScheme = errors.New("URL scheme must be mysql")
+var (
+	errURLPrefix   = errors.New("it must begin with mysql://")
+	errURLFragment = errors.New("# must be percent-encoded")
+	errURLUnclear  = errors.New("invalid host, port or params, or special characters in user, password, dbname or params are not percent-encoded")
+	errURLEncoding = errors.New("special characters in user, password and params must be percent-encoded")
+	errPort        = errors.New("port must be a number from 1 to 65535")
+)
 
-var reIdentUnsafe = regexp.MustCompile(`[^0-9a-zA-Z$_]`)
+var (
+	reIdentUnsafe = regexp.MustCompile(`[^0-9a-zA-Z$_]`)
+	// An @ after the host is either part of the path or a param,
+	// or the end of a password which contains an unencoded slash or question mark,
+	// so it is unclear which part of the URL is wrong.
+	reURLUnclear = regexp.MustCompile(`(?s)//[^/?]*[/?].*@`)
+	// Parts of a URL which may contain a password: userinfo and params.
+	reURLSecrets = regexp.MustCompile(`(?s)(//)[^/?]*@|[?].*`)
+)
 
 // ParseURL parses a URL like mysql://user:pass@host:port/dbname?param=value.
 //
 // It supports the same params as [mysql.ParseDSN].
 // User, password and database name must be percent-encoded, as usual in a URL.
 //
-// Returned error does not include the URL, because it may contain a password.
+// The returned error does not include user and password.
 func ParseURL(rawURL string) (*mysql.Config, error) {
-	url, err := urlpkg.Parse(rawURL)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse URL: %w", errors.Unwrap(err)) // Drop the URL.
+	if !strings.HasPrefix(rawURL, "mysql://") {
+		return nil, fmt.Errorf("failed to parse URL: %w", errURLPrefix)
 	}
-	if url.Scheme != "mysql" {
-		return nil, fmt.Errorf("%w: %q", errURLScheme, url.Scheme)
+	url, err := parseSecretURL(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse URL: %w", err)
+	}
+	err = validatePort(url.Port())
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse URL: %w", err)
 	}
 
+	_, err = urlpkg.QueryUnescape(url.RawQuery)
+	if err != nil {
+		// Do not wrap err: it may contain part of the password.
+		return nil, fmt.Errorf("failed to parse URL: %w", errURLEncoding)
+	}
 	// ParseDSN looks for the last slash to find params.
 	params := strings.ReplaceAll(url.RawQuery, "/", "%2F")
-	cfg, err := mysql.ParseDSN("tcp(" + url.Host + ")/?" + params)
+	addr := strings.TrimSuffix(url.Host, ":") // ParseDSN does not add default port after a colon.
+	cfg, err := mysql.ParseDSN("tcp(" + addr + ")/?" + params)
 	if err != nil {
+		if reURLUnclear.MatchString(rawURL) {
+			// Do not wrap err: it may contain the end of the password as a value of a param.
+			err = errURLUnclear
+		}
 		return nil, fmt.Errorf("failed to parse URL: %w", err)
 	}
 	// ParseDSN does not percent-decode user and password.
@@ -44,6 +73,46 @@ func ParseURL(rawURL string) (*mysql.Config, error) {
 	cfg.Passwd, _ = url.User.Password()
 	cfg.DBName = strings.TrimPrefix(url.Path, "/")
 	return cfg, nil
+}
+
+// parseSecretURL is like [urlpkg.Parse], but its error does not contain the password.
+//
+// The original error contains the URL, and even its cause may contain part of the password
+// (e.g. the password "a/b" results in `invalid port ":a" after host`),
+// so the returned error is the one for the same URL
+// without the parts which may contain a password.
+//
+// It does not accept a fragment, because this is actually the rest of a password
+// or another value which contains an unencoded hash.
+func parseSecretURL(rawURL string) (*urlpkg.URL, error) {
+	if strings.Contains(rawURL, "#") {
+		return nil, errURLFragment
+	}
+	url, err := urlpkg.Parse(rawURL)
+	if err == nil {
+		return url, nil
+	}
+	if reURLUnclear.MatchString(rawURL) {
+		return nil, errURLUnclear
+	}
+	_, err = urlpkg.Parse(reURLSecrets.ReplaceAllString(rawURL, "$1"))
+	if err == nil {
+		return nil, errURLEncoding
+	}
+	return nil, err
+}
+
+// validatePort does not include port in the error, because it may be part of the password:
+// mysql://u:123456/pass@h/db is a valid URL with port 123456.
+func validatePort(port string) error {
+	if port == "" {
+		return nil
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return errPort
+	}
+	return nil
 }
 
 // EnsureTempDB will drop/create new temporary db with suffix in db name
