@@ -219,7 +219,8 @@ go tool cover -html={{vars.cover}} -o {{vars.cover}}.html
 description = 'Wait for MySQL if integration tests are enabled'
 hide = true
 quiet = true
-run = 'dockerize -wait-list "{{env.MYSQLX_TEST_MYSQL_URL | default(value="")}}" -timeout 60s'
+run = 'dockerize -wait-list "$MYSQLX_TEST_MYSQL_URL" -timeout 60s'
+run_windows = 'dockerize -wait-list "{{env.MYSQLX_TEST_MYSQL_URL | default(value="")}}" -timeout 60s'
 
 # Runs a command which changes files, except files with git attribute "vendored"
 # (see .gitattributes): they are restored, so they must have no uncommitted changes.
