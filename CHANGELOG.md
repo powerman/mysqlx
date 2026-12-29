@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-29
+
+### 🔔 Changed
+
+- **(EnsureTempDB)** **⚠️ BREAKING!** Return cleanup error, keep names of databases unique by @powerman in [fcd0801]
+
+### 🐛 Fixed
+
+- **(ParseURL)** Do not leak password in errors by @powerman in [d68497e]
+
+[0.6.0]: https://github.com/powerman/mysqlx/compare/v0.5.0..v0.6.0
+[d68497e]: https://github.com/powerman/mysqlx/commit/d68497ec3b2c433ac085ce6f5468e03c18deb268
+[fcd0801]: https://github.com/powerman/mysqlx/commit/fcd0801e31ba343c091b657874f1fe653e71884a
+
 ## [0.5.0] - 2026-12-28
 
 ### 🚀 Added
