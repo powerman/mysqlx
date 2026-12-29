@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-29
+
+### 📚 Documentation
+
+- Move instructions for integration tests to TESTING.md by @powerman in [fbd49ed]
+
+[0.6.2]: https://github.com/powerman/mysqlx/compare/v0.6.1..v0.6.2
+[fbd49ed]: https://github.com/powerman/mysqlx/commit/fbd49edcd2ecd0d721a1728d9d7a7ea220e2e900
+
 ## [0.6.1] - 2026-12-29
 
 ### 🐛 Fixed
